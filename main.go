@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"os"
 	"strconv"
+	"strings"
 	"time"
 )
 
@@ -48,44 +49,7 @@ func main() {
 
 	switch transport {
 	case "http":
-		port := os.Getenv("PORT")
-		if port == "" {
-			port = "8080"
-		}
-		origins := parseOrigins(os.Getenv("ALLOWED_ORIGINS"))
-		maxSessions := 0
-		if v := os.Getenv("MAX_SESSIONS"); v != "" {
-			maxSessions, _ = strconv.Atoi(v)
-		}
-		handler := NewHTTPHandler(origins, maxSessions)
-		if pinned := os.Getenv("UMAMI_URL"); pinned != "" {
-			handler.SetPinnedHost(pinned)
-			log.Printf("Pinned to Umami host %s; client-supplied hosts are ignored", pinned)
-		}
-		ttl := time.Hour
-		if v := os.Getenv("SESSION_TTL"); v != "" {
-			d, err := time.ParseDuration(v)
-			if err != nil || d <= 0 {
-				log.Fatalf("Invalid SESSION_TTL %q: use a Go duration like 30m or 2h", v)
-			}
-			ttl = d
-		}
-		handler.StartSessionReaper(ttl)
-		mux := http.NewServeMux()
-		mux.Handle("/mcp", handler)
-		mux.HandleFunc("/.well-known/mcp/server-card.json", handler.handleServerCard)
-		mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
-			http.ServeFile(w, r, "/app/index.html")
-		})
-		srv := &http.Server{
-			Addr:              ":" + port,
-			Handler:           mux,
-			ReadHeaderTimeout: 10 * time.Second,
-		}
-		log.Printf("Starting HTTP transport on :%s", port)
-		if err := srv.ListenAndServe(); err != nil {
-			log.Fatalf("HTTP server error: %v", err)
-		}
+		serveHTTP()
 	default:
 		config, err := LoadConfig()
 		if err != nil {
@@ -107,5 +71,69 @@ func main() {
 		if err := server.Run(); err != nil {
 			log.Fatalf("Server error: %v", err)
 		}
+	}
+}
+
+func serveHTTP() {
+	port := os.Getenv("PORT")
+	if port == "" {
+		port = "8080"
+	}
+	if apiKey := os.Getenv("UMAMI_API_KEY"); apiKey != "" {
+		serveProxy(port, apiKey)
+		return
+	}
+	origins := parseOrigins(os.Getenv("ALLOWED_ORIGINS"))
+	maxSessions := 0
+	if v := os.Getenv("MAX_SESSIONS"); v != "" {
+		maxSessions, _ = strconv.Atoi(v)
+	}
+	handler := NewHTTPHandler(origins, maxSessions)
+	if pinned := os.Getenv("UMAMI_URL"); pinned != "" {
+		handler.SetPinnedHost(pinned)
+		log.Printf("Pinned to Umami host %s; client-supplied hosts are ignored", pinned)
+	}
+	ttl := time.Hour
+	if v := os.Getenv("SESSION_TTL"); v != "" {
+		d, err := time.ParseDuration(v)
+		if err != nil || d <= 0 {
+			log.Fatalf("Invalid SESSION_TTL %q: use a Go duration like 30m or 2h", v)
+		}
+		ttl = d
+	}
+	handler.StartSessionReaper(ttl)
+	mux := http.NewServeMux()
+	mux.Handle("/mcp", handler)
+	mux.HandleFunc("/.well-known/mcp/server-card.json", handler.handleServerCard)
+	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
+		http.ServeFile(w, r, "/app/index.html")
+	})
+	srv := &http.Server{
+		Addr:              ":" + port,
+		Handler:           mux,
+		ReadHeaderTimeout: 10 * time.Second,
+	}
+	log.Printf("Starting HTTP transport on :%s", port)
+	if err := srv.ListenAndServe(); err != nil {
+		log.Fatalf("HTTP server error: %v", err)
+	}
+}
+
+func serveProxy(port, apiKey string) {
+	umamiURL := os.Getenv("UMAMI_URL")
+	accessToken := os.Getenv("MCP_ACCESS_TOKEN")
+	if umamiURL == "" || accessToken == "" {
+		log.Fatal("UMAMI_API_KEY needs UMAMI_URL and MCP_ACCESS_TOKEN set too")
+	}
+	mux := http.NewServeMux()
+	mux.Handle("/mcp", NewProxyHandler(umamiURL, apiKey, accessToken))
+	srv := &http.Server{
+		Addr:              ":" + port,
+		Handler:           mux,
+		ReadHeaderTimeout: 10 * time.Second,
+	}
+	log.Printf("Forwarding /mcp to %s/mcp with the server's API key", strings.TrimSuffix(umamiURL, "/"))
+	if err := srv.ListenAndServe(); err != nil {
+		log.Fatalf("HTTP server error: %v", err)
 	}
 }

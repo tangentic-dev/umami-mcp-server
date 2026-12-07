@@ -415,6 +415,16 @@ For clients that use a `command` field (Claude Desktop, Cursor, etc.):
 
 **HTTP mode host pinning:** if `UMAMI_URL` is set in HTTP mode, every session uses that host and any `X-Umami-Host` header is ignored. Clients then only send `X-Umami-Username`/`X-Umami-Password` (or `X-Umami-Api-Key`), and the server can't be used to reach any other Umami instance.
 
+**HTTP mode proxy to Umami's built-in MCP:** self-hosted Umami 3.4+ has its own MCP endpoint at `/mcp` (turn it on with `MCP_ENABLED=1` on Umami). It only accepts an API key in an `Authorization` header, which some clients (such as Claude connectors) can't send. Set these and this server forwards every `/mcp` request there with the key, keeping no sessions of its own:
+
+| Variable | Description |
+|---|---|
+| `UMAMI_URL` | Your Umami instance URL |
+| `UMAMI_API_KEY` | A self-hosted API key (`umami_...`) from Umami's Settings > API keys |
+| `MCP_ACCESS_TOKEN` | A long random secret. Clients must send it as `?token=...` on the URL or as `Authorization: Bearer ...` |
+
+The tools are then Umami's own (`list_websites`, `get_website_stats`, ...), not the ones listed above.
+
 ### Config File
 
 Instead of environment variables, create a `config.yaml` file next to the binary:
